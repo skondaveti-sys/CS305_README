@@ -1,19 +1,19 @@
 # gradebook-merge
 
-## Description
-
 **gradebook-merge** is a Python command-line tool and library for merging Gradescope scores into a learning management system (LMS) gradebook file. It helps instructors verify student matches, review proposed grade changes, and prepare an updated gradebook for upload.
 
 The command-line interface is named **`gbmerge`**. It provides commands for validating input files, merging grades, generating student match reports, and initializing configuration files.
 
 ## Table of Contents
 
-1. [Description](#description)
-2. [Install](#install)
-3. [Usage](#usage)
-4. [API](#api)
-5. [Maintainers](#maintainers)
-6. [Credits](#credits)
+1. [Install](#install)
+2. [Usage](#usage)
+   - [Typical Workflow](#typical-workflow)
+   - [CLI](#cli)
+   - [Configuration](#configuration)
+3. [API](#api)
+4. [Maintainers](#maintainers)
+5. [Credits](#credits)
 
 ## Install
 
@@ -86,9 +86,108 @@ Follow these steps to prepare and merge grades:
 5. **Merge the grades:** Run the merge command with the appropriate options.
    ```bash
    gbmerge merge --roster roster.csv --exports exports --assignment "Assignment Name" --dry-run
-    ```
+   ```
    If the preview looks correct, run the command again without --dry-run to generate the updated gradebook.
 6. **Review the output:** Inspect the updated gradebook carefully before uploading it to the LMS.
+
+### CLI
+
+The examples below show each command with the output it prints. They were run on a small sample course with three students and one Gradescope export, `exports/hw4_scores.csv`.
+
+#### Validate the inputs with `check`
+
+```bash
+gbmerge check --roster roster.csv --assignment "Homework 4 (884213)"
+```
+
+```text
+ok    roster roster.csv: 3 students, 2 non-student rows kept, decoded as utf-8-sig
+ok    export exports/hw4_scores.csv: 3 submissions, 2 questions, decoded as utf-8-sig
+ok    assignment column 'Homework 4 (884213)': found
+ok    matching: 3 of 3 students matched from 3 submissions
+ok    policy: policy=standard, 10%/started day, max 3 days then zero, round=half_up
+ok    no config file in use; built-in defaults apply. 'gbmerge init-config' writes one
+
+no problems found
+```
+
+`check` never writes anything. It is also the only command that confirms the assignment name exists in the roster before using it so always run it first.
+
+#### Preview the merge with `--dry-run`
+
+```bash
+gbmerge merge --roster roster.csv --assignment "Homework 4 (884213)" --dry-run
+```
+
+```text
+assignment column: 'Homework 4 (884213)'
+rows in file:      5 (3 students + 2 kept non-student rows)
+cells changed:     3 (3 new, 0 overwriting an existing grade)
+skipped:           0 students with no submission
+late:              1 (1 penalized, 0 exempt)
+scored zero:       1
+policy:            policy=standard, 10%/started day, max 3 days then zero, round=half_up
+
+changes:
+  Tran, Tavi (31402118): (blank) -> 95
+  Lee, Jordan (31402119): (blank) -> 70  [1d late, -10]
+  Patel, Priya (31402120): (blank) -> 0  [row in Gradescope, no submission]
+
+dry run: nothing written.
+```
+
+A dry run does everything except write the file. Read the `changes:` list carefully. In this example, Jordan submitted 20 minutes late and lost 10 points, because the penalty applies per *started* day. Priya never submitted, but Gradescope still has a row for her, so she gets a 0.
+
+#### Write the upload file
+
+When the preview looks right, run the same command without `--dry-run`:
+
+```bash
+gbmerge merge --roster roster.csv --assignment "Homework 4 (884213)" --audit-log audit.jsonl
+```
+
+The command prints the same summary, then asks before it writes anything:
+
+```text
+Write 3 changed grades to upload.csv? [y/N] y
+wrote upload.csv (3 changed, 5 rows)
+audit log appended to audit.jsonl
+```
+
+Any answer other than `y` or `yes` cancels the merge. The `--audit-log` option is optional, but it is the only record of why each score came out the way it did.
+
+#### When something goes wrong: the assignment name
+
+The most common mistake is giving the assignment name without the ID number in brackets:
+
+```bash
+gbmerge check --roster roster.csv --assignment "Homework 4"
+```
+
+```text
+ok    roster roster.csv: 3 students, 2 non-student rows kept, decoded as utf-8-sig
+ok    export exports/hw4_scores.csv: 3 submissions, 2 questions, decoded as utf-8-sig
+ok    matching: 3 of 3 students matched from 3 submissions
+ok    policy: policy=standard, 10%/started day, max 3 days then zero, round=half_up
+ok    no config file in use; built-in defaults apply. 'gbmerge init-config' writes one
+PROBLEM  no column named 'Homework 4' in roster.csv
+    closest matches:
+      'Homework 4 (884213)'
+      'Homework 3 (884101)'
+    (the roster's column name carries an id in brackets, and the match has to be exact)
+
+1 problems, 5 checks passed
+```
+
+**How to fix it:** copy the column name exactly as it appears in the roster's header row, ID included, and put it in quotes: `--assignment "Homework 4 (884213)"`.
+
+If you forget the quotes completely , `merge` does not give you a helpful message. It crashes with a long traceback that ends in:
+
+```text
+KeyError: 'Homework'
+```
+
+That means the shell split the name at the space. Put the whole name in quotes and run `check` again.
 
 ### Configuration
 
@@ -155,12 +254,6 @@ from gbmerge import register_policy, PolicyOutcome
 def my_policy(context):
     # Add custom grading logic here
     return PolicyOutcome(score=0)
-from gbmerge import register_policy, PolicyOutcome
-
-@register_policy("my_policy")
-def my_policy(context):
-    # Add custom grading logic here
-    return PolicyOutcome(score=0)
 ```
 Example
 ```python
@@ -191,7 +284,7 @@ gbmerge merge --help
 
 ## Maintainers
 
-This README is maintained by **Shritan Kondaveti(skondaveti-sys)** as part of the CS305 README assignment in the **CS305_README** GitHub repository.
+This README is maintained by **Shritan Kondaveti** ([skondaveti-sys](https://github.com/skondaveti-sys)) as part of the CS305 README assignment in the **CS305_README** GitHub repository.
 
 ## Credits
 
